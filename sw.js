@@ -1,5 +1,5 @@
 // Service worker: يجعل التطبيق يفتح بسرعة ويُثبَّت على الهاتف
-const CACHE = 'sonne-ai-v7';
+const CACHE = 'sonne-ai-v8';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './impressum.html', './datenschutz.html', './tools.js'];
 
 self.addEventListener('install', e => {

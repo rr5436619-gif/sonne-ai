@@ -9,7 +9,8 @@
  *   ANTHROPIC_API_KEY  (Secret)   مفتاحك من console.anthropic.com
  *   POLAR_TOKEN        (Secret)   Organization Access Token من Polar (صلاحية license_keys:write)
  *   POLAR_ORG_ID                  رقم منظمتك في Polar (Organization ID)
- *   ACCESS_CODES       (Secret)   اختياري: رموز يدوية مفصولة بفواصل
+ *   OWNER_CODE         (Secret)   كلمة مرورك أنت — بدون حدود استهلاك
+ *   ACCESS_CODES       (Secret)   اختياري: كلمات مرور/رموز يدوية مفصولة بفواصل (للأصدقاء والتجربة)
  *   DAILY_LIMIT                   الحد اليومي للرسائل لكل زبون (الافتراضي 100)
  *   MONTHLY_LIMIT                 الحد الشهري (الافتراضي 1500)
  *   ALLOWED_ORIGIN                رابط موقع التطبيق، مثال: https://rr5436619-gif.github.io
@@ -23,30 +24,49 @@ export default {
     const cors = {
       'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
       'Access-Control-Allow-Headers': 'content-type,x-access-code',
-      'Access-Control-Allow-Methods': 'POST,OPTIONS',
+      'Access-Control-Allow-Methods': 'GET,PUT,POST,OPTIONS',
       'Access-Control-Expose-Headers': 'x-remaining-today,x-remaining-month',
     };
     const json = (obj, status, extra = {}) =>
       new Response(JSON.stringify(obj), { status, headers: { ...cors, ...extra, 'content-type': 'application/json' } });
 
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
-    if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404);
-
+    
     const code = (req.headers.get('x-access-code') || '').trim().slice(0, 100);
-    if (!code) return json({ error: { type: 'auth', message: 'أدخل مفتاح الترخيص.' } }, 401);
+    if (!code) return json({ error: { type: 'auth', message: 'أدخل كلمة المرور.' } }, 401);
 
     /* ١. التحقق من الزبون */
     const auth = await checkAccess(code, env, ctx);
     if (auth === 'revoked') return json({ error: { type: 'auth', message: 'انتهى اشتراكك أو أُلغي. جدّد الاشتراك للمتابعة.' } }, 403);
-    if (auth !== 'ok') return json({ error: { type: 'auth', message: 'مفتاح الترخيص غير صحيح.' } }, 401);
+    if (auth !== 'ok') return json({ error: { type: 'auth', message: 'كلمة المرور أو مفتاح الترخيص غير صحيح.' } }, 401);
 
-    /* ٢. حد الاستهلاك */
     const id = await hash(code);
+    const isOwner = !!env.OWNER_CODE && code === env.OWNER_CODE;
+
+    /* المزامنة المشفّرة: الخادم يحفظ ملفاً مشفّراً لا يستطيع قراءته */
+    if (new URL(req.url).pathname.replace(/\/+$/, '').endsWith('/sync')) {
+      if (!env.USAGE) return json({ error: { message: 'المزامنة غير مفعّلة على الخادم.' } }, 501);
+      if (req.method === 'GET') {
+        const v = await env.USAGE.get('s:' + id);
+        return new Response(v || '{}', { headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+      }
+      if (req.method === 'PUT') {
+        const t = await req.text();
+        if (t.length > 8e6) return json({ error: { message: 'البيانات كبيرة جداً.' } }, 413);
+        try { const o = JSON.parse(t); if (!o.ct || !o.iv) throw 0; } catch { return json({ error: { message: 'Bad request' } }, 400); }
+        await env.USAGE.put('s:' + id, t);
+        return json({ ok: true }, 200);
+      }
+      return json({ error: { message: 'Not found' } }, 404);
+    }
+    if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404);
+
+    /* ٢. حد الاستهلاك (لا يُطبّق على صاحب التطبيق) */
     const now = new Date();
     const day = now.toISOString().slice(0, 10), month = day.slice(0, 7);
     const dayLimit = Number(env.DAILY_LIMIT) || 100, monthLimit = Number(env.MONTHLY_LIMIT) || 1500;
     let usedDay = 0, usedMonth = 0;
-    if (env.USAGE) {
+    if (env.USAGE && !isOwner) {
       [usedDay, usedMonth] = await Promise.all([
         env.USAGE.get(`d:${id}:${day}`).then(Number),
         env.USAGE.get(`m:${id}:${month}`).then(Number),
@@ -94,6 +114,7 @@ export default {
 
 /* التحقق: رمز يدوي، أو مفتاح ترخيص Polar (النتيجة تُحفظ ساعة لتسريع الرد) */
 async function checkAccess(code, env, ctx) {
+  if (env.OWNER_CODE && code === env.OWNER_CODE) return 'ok';
   const manual = (env.ACCESS_CODES || '').split(',').map(s => s.trim()).filter(Boolean);
   if (manual.includes(code)) return 'ok';
   if (!env.POLAR_TOKEN || !env.POLAR_ORG_ID) return 'invalid';

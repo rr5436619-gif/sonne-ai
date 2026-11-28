@@ -223,13 +223,13 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
    <input id="sKey" dir="ltr" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
   </div>
   <div id="codeBox">
-   <label for="sCode">مفتاح الترخيص</label>
+   <label for="sCode">كلمة المرور / مفتاح الترخيص</label>
    <input id="sCode" dir="ltr" autocomplete="off" spellcheck="false" placeholder="XXXXXXXX-XXXX-XXXX-XXXX">
   </div>
   <label for="sVoice">صوت الاستماع</label>
   <select id="sVoice"><option value="1">تشغيل</option><option value="0">إيقاف</option></select>
   <p class="err" id="sErr"></p>
-  <div class="btns"><button class="prim" id="sSave" value="save">حفظ</button><button class="sec" value="cancel">إلغاء</button></div>
+  <div class="btns"><button class="prim" id="sSave" value="save">حفظ</button><button class="sec" value="cancel">إلغاء</button><button class="sec" type="button" id="logout" style="margin-inline-start:auto">خروج</button></div>
  </form>
 </dialog>
 <div class="toast" id="toast"></div>
@@ -259,7 +259,9 @@ if(!store||!Array.isArray(store.chats))store={chats:[],cur:null,mode:'general',t
 if(!Array.isArray(store.mem))store.mem=[];
 if(store.learn===undefined)store.learn=true;
 if(!store.stats)store.stats={up:0,down:0};
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(store,(k,v)=>k==='imgs'?undefined:v))}catch(e){toast('الذاكرة ممتلئة — احذف بعض المحادثات')}};
+let syncTimer=null,syncReady=false;
+const save=(quiet)=>{try{if(!quiet)store.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(store,(k,v)=>k==='imgs'?undefined:v))}catch(e){toast('الذاكرة ممتلئة — احذف بعض المحادثات')}
+ if(!quiet&&SOLD&&store.code&&syncReady){clearTimeout(syncTimer);syncTimer=setTimeout(()=>pushSync().catch(()=>{}),3000)}};
 
 const MODES={
  general:{n:'مساعد عام',p:'أنت مساعد عام ذكي ومفيد في كل المواضيع.'},
@@ -517,16 +519,70 @@ function shrink(file){
 }
 const closeSide=()=>$('#app').classList.remove('open');
 
+/* ===== المزامنة المشفّرة بين الأجهزة ===== */
+const syncURL=()=>{try{return new URL('sync',CONFIG.SERVER.replace(/\/?$/,'/')).href}catch(e){return ''}};
+const b64e=u8=>{let s='';for(let i=0;i<u8.length;i+=8192)s+=String.fromCharCode.apply(null,u8.subarray(i,i+8192));return btoa(s)};
+const b64d=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function cryptoKey(secret){
+ const enc=new TextEncoder();
+ const base=await crypto.subtle.importKey('raw',enc.encode(secret),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt:enc.encode('sonne-ai-sync-v1:'+secret.length),iterations:200000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+function syncData(){return JSON.parse(JSON.stringify(store,(k,v)=>['imgs','key','code','models','speedV2'].includes(k)?undefined:v))}
+async function pushSync(){
+ if(!SOLD||!store.code)return;
+ const k=await cryptoKey(store.code),iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(syncData()))));
+ const r=await fetch(syncURL(),{method:'PUT',headers:{'content-type':'application/json','x-access-code':store.code},body:JSON.stringify({v:1,at:store.updatedAt||Date.now(),iv:b64e(iv),ct:b64e(ct)})});
+ if(r.ok){store.syncedAt=Date.now();save(true)}
+}
+async function applyRemote(remote,fromLogin){
+ const k=await cryptoKey(store.code);
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(remote.iv)},k,b64d(remote.ct));
+ const data=JSON.parse(new TextDecoder().decode(plain));
+ const keep={code:store.code,key:store.key,models:store.models,speedV2:store.speedV2};
+ Object.keys(store).forEach(x=>delete store[x]);Object.assign(store,data,keep);
+ store.updatedAt=remote.at;store.syncedAt=Date.now();save(true);
+ toast(fromLogin?'أهلاً بك — تم استرجاع بياناتك':'تم تحديث بياناتك من جهازك الآخر');
+ setTimeout(()=>location.reload(),700);
+}
+async function pullSync(){
+ if(!SOLD||!store.code)return;
+ try{
+  const r=await fetch(syncURL(),{headers:{'x-access-code':store.code}});
+  if(r.status===401||r.status===403){store.code='';save(true);showWelcome();return}
+  if(!r.ok)return;
+  const remote=await r.json();
+  if(remote&&remote.ct&&remote.at>(store.updatedAt||0)+1000){await applyRemote(remote,false);return}
+  syncReady=true;
+  if(!remote.ct||(store.updatedAt||0)>remote.at+1000)pushSync().catch(()=>{});
+ }catch(e){syncReady=true}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pullSync()});
+
 /* ===== الترحيب والإعدادات ===== */
 function showWelcome(){
- $('#wText').textContent=SOLD?'أدخل مفتاح الترخيص الذي وصلك من Polar بعد الشراء، ثم ابدأ.':'أدخل مفتاح Anthropic API الخاص بك مرة واحدة فقط، ثم ابدأ.';
- $('#wKey').placeholder=SOLD?'XXXXXXXX-XXXX-XXXX-XXXX':'sk-ant-...';
+ $('#wText').textContent=SOLD?'أدخل كلمة المرور (أو مفتاح الترخيص الذي وصلك بعد الشراء). تجد محادثاتك نفسها على كل أجهزتك.':'أدخل مفتاح Anthropic API الخاص بك مرة واحدة فقط، ثم ابدأ.';
+ $('#wKey').placeholder=SOLD?'كلمة المرور':'sk-ant-...';$('#wKey').type=SOLD?'password':'text';
  $('#wHelp').innerHTML=SOLD?(CONFIG.BUY_URL&&/^https:\/\//.test(CONFIG.BUY_URL)?`ليس لديك رمز؟ <a href="${esc(CONFIG.BUY_URL)}" target="_blank" rel="noopener">اشترك الآن</a>`:''):'تحصل على المفتاح من console.anthropic.com ← API Keys. يُحفظ على هاتفك فقط.';
  $('#wErr').textContent='';$('#welcome').classList.add('on');setTimeout(()=>$('#wKey').focus(),50);
 }
-$('#wGo').addEventListener('click',()=>{
+$('#wGo').addEventListener('click',async()=>{
  const v=$('#wKey').value.trim();
- if(!v){$('#wErr').textContent=SOLD?'أدخل مفتاح الترخيص':'أدخل المفتاح';return}
+ if(!v){$('#wErr').textContent=SOLD?'أدخل كلمة المرور':'أدخل المفتاح';return}
+ if(SOLD){
+  const b=$('#wGo');b.disabled=true;b.textContent='جارٍ الدخول…';$('#wErr').textContent='';
+  try{
+   const r=await fetch(syncURL(),{headers:{'x-access-code':v}});
+   if(r.status===401||r.status===403){let m='كلمة المرور غير صحيحة';try{m=(await r.json()).error.message||m}catch(e){}throw new Error(m)}
+   if(!r.ok)throw new Error('تعذّر الاتصال بالخادم، أعد المحاولة');
+   store.code=v;const remote=await r.json();
+   if(remote&&remote.ct){await applyRemote(remote,true);return}
+   syncReady=true;save();
+  }catch(e){$('#wErr').textContent=e.message||'تعذّر الدخول';b.disabled=false;b.textContent='ابدأ';return}
+  b.disabled=false;b.textContent='ابدأ';
+  $('#welcome').classList.remove('on');toast('أهلاً بك — تم الدخول');$('#q').focus();return;
+ }
  if(!SOLD&&!v.startsWith('sk-')){$('#wErr').textContent='المفتاح يبدأ عادةً بـ sk-ant-';return}
  if(SOLD)store.code=v;else store.key=v;
  save();$('#welcome').classList.remove('on');toast('تم الحفظ — ابدأ المحادثة');autoModels();$('#q').focus();
@@ -544,6 +600,11 @@ $('#setForm').addEventListener('submit',e=>{
  }
 });
 $('#gear').addEventListener('click',openSettings);
+let outArm=false;
+$('#logout').addEventListener('click',e=>{
+ if(!outArm){outArm=true;e.target.textContent=SOLD?'تأكيد: بياناتك محفوظة على حسابك':'تأكيد: سيُحذف المفتاح من هذا الجهاز';setTimeout(()=>{outArm=false;e.target.textContent='خروج'},4000);return}
+ const go=async()=>{if(SOLD){try{await pushSync()}catch(err){}localStorage.removeItem(KEY)}else{store.key='';save(true)}location.reload()};go();
+});
 $('#openSet').addEventListener('click',()=>{closeSide();openSettings()});
 
 /* ===== الأحداث ===== */
@@ -671,7 +732,7 @@ if('serviceWorker' in navigator){
 
 window.Sonne={callAI,toast,esc,md,save,store,CONFIG,hasAuth,showWelcome,shrink,copy,newChat,render,sys};
 render();setBusy();renderMem();showVer();
-if(!hasAuth())showWelcome();else autoModels();
+if(!hasAuth())showWelcome();else{autoModels();pullSync();}
 }
 </script>
 <script src="tools.js"></script>
