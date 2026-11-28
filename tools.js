@@ -176,6 +176,7 @@ function senderBlock() {
  const lines = [b.company || b.name, b.company && b.name ? b.name : '', b.address, b.phone ? 'Tel.: ' + b.phone : '', b.email].filter(Boolean);
  return lines.join('\n');
 }
+const plain = t => String(t).replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,4}\s+/gm, '');
 function letterDoc(text) { return `<div class="doc"><div class="lt">${esc(text)}</div></div>`; }
 
 /* الميكروفون */
@@ -258,7 +259,7 @@ function letter(el) {
   ${(j.actions_ar || []).length ? `<div class="card"><h3>ماذا تفعل؟</h3><ol style="margin:0;padding-inline-start:1.3em">${j.actions_ar.map(a => `<li>${esc(a)}</li>`).join('')}</ol></div>` : ''}
   ${j.needs_expert ? `<div class="card" style="border-color:var(--acc)"><h3>تنبيه</h3><p>${esc(j.needs_expert)}</p></div>` : ''}
   ${j.reply_de ? `<div class="card"><h3>الرد المقترح بالألمانية</h3><p class="hint">${esc(j.reply_ar || '')} — يمكنك تعديل النص قبل الطباعة.</p></div>
-   <textarea id="lReply" dir="ltr">${esc(j.reply_de)}</textarea>
+   <textarea id="lReply" dir="ltr">${esc(plain(j.reply_de))}</textarea>
    <div class="two"><button class="sec2" id="lCopy">نسخ الرد</button><button class="sec2" id="lPrint">طباعة / حفظ PDF</button></div>` : ''}`;
   if (dl) {
    addReminder({ date: dl, title: (j.sender ? j.sender + ': ' : '') + (j.subject_ar || 'موعد نهائي'), note: j.deadline_ar || '', ref: j.reference || '' });
@@ -304,12 +305,12 @@ function forms(el) {
 تاريخ القرار/العقد: ${$('#fDate').value ? deDate($('#fDate').value) : '—'}
 المكان والتاريخ: Berlin, ${deDate(today())}
 ما يريده المستخدم (بالعربية): ${what || 'الصيغة المعتادة لهذا النوع'}
-قواعد: اكتب نص الرسالة فقط جاهزاً للطباعة، مع Betreff، وفي نهايتها Mit freundlichen Grüßen وسطر للتوقيع. في الاعتراض اذكر أن الاعتراض يُقدَّم ضمن المهلة واطلب تأكيد الاستلام. في المطالبة حدّد مهلة دفع 14 يوماً. لا تخترع وقائع لم يذكرها المستخدم.
+قواعد: نص عادي بدون أي تنسيق Markdown أو نجوم. اكتب نص الرسالة فقط جاهزاً للطباعة، مع Betreff، وفي نهايتها Mit freundlichen Grüßen وسطر للتوقيع. في الاعتراض اذكر أن الاعتراض يُقدَّم ضمن المهلة واطلب تأكيد الاستلام. في المطالبة حدّد مهلة دفع 14 يوماً. لا تخترع وقائع لم يذكرها المستخدم.
 بعد الرسالة اكتب سطراً فيه فقط: ===AR===
 ثم شرحاً بالعربية في 3 جمل لما تقوله الرسالة، ونصيحة واحدة (مثلاً: أرسلها بالبريد المسجّل Einschreiben).`;
    const out = await ai(prompt, { model: MOD.default, max: 3000, system: 'أنت كاتب مراسلات رسمية خبير في ألمانيا. لست محامياً.' });
    const [de, ar] = out.split('===AR===');
-   $('#fOut').innerHTML = `<textarea id="fLetter" dir="ltr">${esc(de.trim())}</textarea>
+   $('#fOut').innerHTML = `<textarea id="fLetter" dir="ltr">${esc(plain(de.trim()))}</textarea>
     ${ar ? `<div class="card"><h3>الشرح</h3><p>${esc(ar.trim())}</p></div>` : ''}
     <div class="two"><button class="sec2" id="fCopy">نسخ</button><button class="sec2" id="fPrint">طباعة / حفظ PDF</button></div>`;
    $('#fCopy').addEventListener('click', () => S.copy($('#fLetter').value));
@@ -343,7 +344,7 @@ function invoice(el) {
   if (!say) { draft.items = [{ name: '', qty: 1, price: 0 }]; return renderEdit(); }
   busy(btn, true, 'جهّز الفاتورة');
   try {
-   const out = await ai(`استخرج بيانات فاتورة من هذا الطلب (قد يكون بالعربية العامية):\n"${say}"\nأجب بـ JSON فقط: {"customer":"اسم الزبون","address":"عنوانه إن ذُكر أو فارغ","items":[{"name":"اسم المنتج بالألمانية مع العربية بين قوسين إن أمكن","qty":رقم,"price":سعر الوحدة رقم}]}. الأرقام المكتوبة بالكلمات حوّلها إلى أرقام.`, { model: MOD.quick, max: 800, system: 'أجب بـ JSON صالح فقط.' });
+   const out = await ai(`استخرج بيانات فاتورة من هذا الطلب (قد يكون بالعربية العامية):\n"${say}"\nأجب بـ JSON فقط: {"customer":"اسم الزبون","address":"عنوانه أو مدينته إن ذُكرت، أو فارغ","items":[{"name":"اسم المنتج بالألمانية مع العربية بين قوسين إن أمكن","qty":رقم,"price":سعر الوحدة رقم}]}. الأرقام المكتوبة بالكلمات حوّلها إلى أرقام.`, { model: MOD.quick, max: 800, system: 'أجب بـ JSON صالح فقط.' });
    const j = parseJSON(out);
    draft.customer = j.customer || ''; draft.address = j.address || '';
    draft.items = (j.items || []).map(x => ({ name: String(x.name || ''), qty: num(x.qty) || 1, price: num(x.price) }));
@@ -463,7 +464,8 @@ function post(el) {
    const { imgs } = await readFiles(fl);
    const lang = { ar: 'بالعربية', de: 'بالألمانية', both: 'بالعربية ثم ترجمته بالألمانية تحته' }[$('#pLang').value];
    const out = await ai(`اكتب منشوراً تسويقياً جذاباً وقصيراً لمنصة ${$('#pNet').value} ${lang} عن المنتج في الصورة.\nمعلومات: ${info || 'لا توجد'}\nابدأ بجملة تلفت الانتباه، ثم الفوائد في نقاط قصيرة، ثم دعوة واضحة للشراء، ثم 5 إلى 8 وسوم مناسبة. لا تخترع أسعاراً أو ادعاءات صحية غير مذكورة. اكتب المنشور فقط.`, { images: imgs, model: MOD.default, max: 1200, system: 'أنت كاتب محتوى ومسوّق محترف للمتاجر العربية.' });
-   $('#pOut').innerHTML = `<div class="card"><div id="pText" style="white-space:pre-wrap">${esc(out.trim())}</div></div><div class="two" style="margin-top:8px"><button class="sec2" id="pCopy">نسخ</button><button class="sec2" id="pAgain">نسخة أخرى</button></div>`;
+   const txt = $('#pNet').value === 'واتساب' ? out.trim().replace(/\*\*(.+?)\*\*/g, '*$1*') : plain(out.trim());
+   $('#pOut').innerHTML = `<div class="card"><div id="pText" style="white-space:pre-wrap">${esc(txt)}</div></div><div class="two" style="margin-top:8px"><button class="sec2" id="pCopy">نسخ</button><button class="sec2" id="pAgain">نسخة أخرى</button></div>`;
    $('#pCopy').addEventListener('click', () => S.copy($('#pText').textContent));
    $('#pAgain').addEventListener('click', () => $('#pGo').click());
   } catch (e) { aiError(e); }

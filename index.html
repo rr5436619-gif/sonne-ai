@@ -529,7 +529,7 @@ $('#wGo').addEventListener('click',()=>{
  if(!v){$('#wErr').textContent=SOLD?'أدخل مفتاح الترخيص':'أدخل المفتاح';return}
  if(!SOLD&&!v.startsWith('sk-')){$('#wErr').textContent='المفتاح يبدأ عادةً بـ sk-ant-';return}
  if(SOLD)store.code=v;else store.key=v;
- save();$('#welcome').classList.remove('on');toast('تم الحفظ — ابدأ المحادثة');$('#q').focus();
+ save();$('#welcome').classList.remove('on');toast('تم الحفظ — ابدأ المحادثة');autoModels();$('#q').focus();
 });
 $('#wKey').addEventListener('keydown',e=>{if(e.key==='Enter')$('#wGo').click()});
 function openSettings(){
@@ -540,7 +540,7 @@ function openSettings(){
 $('#setForm').addEventListener('submit',e=>{
  if(e.submitter&&e.submitter.value==='save'){
   if(SOLD)store.code=$('#sCode').value.trim();else store.key=$('#sKey').value.trim();
-  store.voice=$('#sVoice').value;save();render();toast('تم الحفظ');
+  store.voice=$('#sVoice').value;store.models=null;save();render();toast('تم الحفظ');autoModels();
  }
 });
 $('#gear').addEventListener('click',openSettings);
