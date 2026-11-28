@@ -59,6 +59,7 @@ select{border:1px solid var(--line);background:var(--bg);border-radius:12px;padd
 .bub p{margin:0 0 .6em}.bub p:last-child{margin-bottom:0}
 .bub ul{margin:.3em 0 .8em;padding-inline-start:1.4em}
 .bub h4{margin:.8em 0 .3em;font-size:17px}
+.bub a{color:var(--acc)}
 .bub code{background:var(--sun2);padding:1px 6px;border-radius:6px;font-size:14px;overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace}
 .bub pre{background:#1d1a16;color:#f4efe6;padding:14px;border-radius:12px;overflow-x:auto;text-align:left;font-size:14px;line-height:1.5}
 .bub pre code{background:none;padding:0;color:inherit}
@@ -300,7 +301,7 @@ function md(t){
   if(i%2){const nl=p.indexOf('\n');const code=nl>=0?p.slice(nl+1):p;return '<pre dir="ltr"><code>'+esc(code.replace(/\n$/,''))+'</code></pre>'}
   let out='',list=false;
   for(let l of esc(p).split('\n')){
-   l=l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');
+   l=l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https:\/\/[^)\s"<]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
    const li=l.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
    if(li){if(!list){out+='<ul>';list=true}out+='<li>'+li[1]+'</li>';continue}
    if(list){out+='</ul>';list=false}
