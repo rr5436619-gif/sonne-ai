@@ -14,7 +14,8 @@
  *   DAILY_LIMIT                   الحد اليومي للرسائل لكل زبون (الافتراضي 100)
  *   MONTHLY_LIMIT                 الحد الشهري (الافتراضي 1500)
  *   ALLOWED_ORIGIN                رابط موقع التطبيق، مثال: https://rr5436619-gif.github.io
- *   MODELS                        النماذج المسموحة (الافتراضي: claude-haiku-5-5,claude-sonnet-5-5)
+ *   MODELS                        النماذج المسموحة للزبائن (الافتراضي: claude-haiku-5-5,claude-sonnet-5-5)
+ *   OWNER_MODELS                  نماذج صاحب التطبيق (الافتراضي: الثلاثة مع Opus)
  *   MAX_TOKENS                    أقصى طول للرد (الافتراضي 4096)
  * الربط (Settings → Bindings → KV Namespace):
  *   USAGE                         مساحة KV لعدّ الاستهلاك وتخزين نتائج التحقق مؤقتاً
@@ -83,7 +84,9 @@ export default {
     /* ٣. إرسال الطلب إلى Anthropic */
     let body;
     try { body = await req.json(); } catch { return json({ error: { message: 'Bad request' } }, 400); }
-    const models = (env.MODELS || 'claude-haiku-5-5,claude-sonnet-5-5').split(',').map(s => s.trim());
+    const models = isOwner
+      ? (env.OWNER_MODELS || 'claude-haiku-5-5,claude-sonnet-5-5,claude-opus-5-5').split(',').map(s => s.trim())
+      : (env.MODELS || 'claude-haiku-5-5,claude-sonnet-5-5').split(',').map(s => s.trim());
     const model = models.includes(body.model) ? body.model : models[models.length - 1];
     const maxTokens = Math.min(Number(body.max_tokens) || 2048, Number(env.MAX_TOKENS) || 4096);
 
