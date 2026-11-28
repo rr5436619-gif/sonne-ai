@@ -617,7 +617,7 @@ function connect(el) {
   const badge = ok => `<span class="badge${ok ? '' : ' hi'}" style="${ok ? 'background:#1f9d55;color:#fff' : ''}">${ok ? 'مربوط ✓' : 'غير مربوط'}</span>`;
   const head = (t, ok) => `<div class="rowb" style="justify-content:space-between;align-items:center"><h3>${t}</h3>${badge(ok)}</div>`;
   const del = svc => `<button class="sec2" data-cdel="${svc}">فصل</button>`;
-  const field = (id, label, ph = '', type = 'text') => `<div><label class="l" for="${id}">${label}</label><input id="${id}" type="${type}" dir="ltr" autocomplete="off" spellcheck="false" placeholder="${esc(ph)}"></div>`;
+  const field = (id, label, ph = '', type = 'text') => `<div><label class="l" for="${id}">${label}</label><input id="${id}" type="${type}" dir="ltr" autocomplete="${type === 'password' ? 'new-password' : 'off'}" data-lpignore="true" spellcheck="false" placeholder="${esc(ph)}"></div>`;
   const sec = st.gmailSecret || (st.gmailSecret = randSecret());
   el.innerHTML = `<p class="hint">بعد الربط تسأل سونه بالعربية: «ما التعليقات الجديدة على صفحة الإبداع؟»، «كم بعنا هذا الأسبوع؟»، «ما الرسائل المهمة اليوم؟». أي نشر أو رد يُعرض عليك أولاً للموافقة. المفاتيح تُحفظ مشفّرة على خادمك.</p>
 
