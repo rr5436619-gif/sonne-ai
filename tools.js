@@ -102,6 +102,7 @@ const TOOLS = [
  { id: 'live', i: 'ع⇄D', n: 'مترجم المحادثة', d: 'عربي ⇄ ألماني وجهاً لوجه', run: live },
  { id: 'reminders', i: '!', n: 'مواعيدي', d: 'المواعيد النهائية للرسائل', run: reminders },
  { id: 'biz', i: 'i', n: 'بياناتي التجارية', d: 'تُستعمل في الفواتير والرسائل', run: biz },
+ { id: 'connect', i: '⇄', n: 'الربط', d: 'فيسبوك، إنستغرام، Stripe، Polar، Gmail، تطبيقاتي', run: connect, owner: true },
 ];
 
 function openPanel() {
@@ -111,7 +112,7 @@ function hub() {
  runCleanup(); current = null;
  $('#tTitle').textContent = 'الأدوات';
  const soon = st.reminders.filter(r => daysLeft(r.date) >= 0 && daysLeft(r.date) <= 7).length;
- body.innerHTML = `<div class="tin"><div class="tgrid">${TOOLS.map(t => `<button class="tile" data-open="${t.id}"><i>${esc(t.i)}</i><b>${esc(t.n)}</b><span>${esc(t.d)}${t.id === 'reminders' && soon ? ` — <b style="color:var(--acc)">${soon} قريب</b>` : ''}</span></button>`).join('')}</div>
+ body.innerHTML = `<div class="tin"><div class="tgrid">${TOOLS.filter(t => !t.owner || st.owner).map(t => `<button class="tile" data-open="${t.id}"><i>${esc(t.i)}</i><b>${esc(t.n)}</b><span>${esc(t.d)}${t.id === 'reminders' && soon ? ` — <b style="color:var(--acc)">${soon} قريب</b>` : ''}</span></button>`).join('')}</div>
  <p class="hint">كل البيانات تبقى على جهازك. الأدوات التي تستعمل الذكاء الاصطناعي تحتاج إنترنت.</p></div>`;
  body.scrollTop = 0;
 }
@@ -581,6 +582,110 @@ function biz(el) {
   ['name', 'company', 'address', 'phone', 'email', 'taxno', 'vatid', 'iban', 'bank', 'days'].forEach(k => b[k] = $('#b_' + k).value.trim());
   b.klein = $('#b_klein').checked; S.save(); toast('تم الحفظ'); hub();
  });
+}
+
+/* ========== ١٠. الربط (لصاحب التطبيق فقط) ========== */
+const POLAR_ORG = '1f421f53-8933-4f0c-8958-b93486fba166';
+function randSecret() { const a = crypto.getRandomValues(new Uint8Array(18)); return [...a].map(b => b.toString(16).padStart(2, '0')).join(''); }
+function gmailScript(secret) {
+  return `const SECRET = '${secret}';
+function doGet(e) {
+  const p = e.parameter || {};
+  if (p.key !== SECRET) return out({ ok: false, error: 'auth' });
+  if (p.action === 'ping') return out({ ok: true });
+  if (p.action === 'search') {
+    const max = Math.min(Number(p.max) || 10, 30);
+    const data = GmailApp.search(p.q || 'is:unread newer_than:2d', 0, max).map(t => {
+      const m = t.getMessages().pop();
+      return { from: m.getFrom(), subject: t.getFirstMessageSubject(), date: m.getDate(), unread: t.isUnread(), snippet: m.getPlainBody().slice(0, 400) };
+    });
+    return out({ ok: true, data });
+  }
+  if (p.action === 'calendar') {
+    const days = Math.min(Number(p.days) || 7, 60), now = new Date();
+    const data = CalendarApp.getDefaultCalendar().getEvents(now, new Date(now.getTime() + days * 864e5))
+      .map(x => ({ title: x.getTitle(), start: x.getStartTime(), end: x.getEndTime(), location: x.getLocation() }));
+    return out({ ok: true, data });
+  }
+  return out({ ok: false, error: 'unknown' });
+}
+function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }`;
+}
+function connect(el) {
+  if (!st.owner) { el.innerHTML = '<div class="card"><p>هذه الميزة لصاحب التطبيق فقط.</p></div>'; return; }
+  const c = st.conn || {};
+  const badge = ok => `<span class="badge${ok ? '' : ' hi'}" style="${ok ? 'background:#1f9d55;color:#fff' : ''}">${ok ? 'مربوط ✓' : 'غير مربوط'}</span>`;
+  const head = (t, ok) => `<div class="rowb" style="justify-content:space-between;align-items:center"><h3>${t}</h3>${badge(ok)}</div>`;
+  const del = svc => `<button class="sec2" data-cdel="${svc}">فصل</button>`;
+  const field = (id, label, ph = '', type = 'text') => `<div><label class="l" for="${id}">${label}</label><input id="${id}" type="${type}" dir="ltr" autocomplete="off" spellcheck="false" placeholder="${esc(ph)}"></div>`;
+  const sec = st.gmailSecret || (st.gmailSecret = randSecret());
+  el.innerHTML = `<p class="hint">بعد الربط تسأل سونه بالعربية: «ما التعليقات الجديدة على صفحة الإبداع؟»، «كم بعنا هذا الأسبوع؟»، «ما الرسائل المهمة اليوم؟». أي نشر أو رد يُعرض عليك أولاً للموافقة. المفاتيح تُحفظ مشفّرة على خادمك.</p>
+
+  <details class="card"${c.meta && c.meta.connected ? '' : ' open'}><summary style="cursor:pointer">${head('فيسبوك وإنستغرام', c.meta && c.meta.connected)}</summary>
+   ${c.meta && c.meta.connected ? `<p class="hint">الصفحات: ${esc((c.meta.pages || []).map(p => p.name + (p.ig ? ' (+ إنستغرام)' : '')).join('، '))}</p>` : ''}
+   <ol class="hint" style="padding-inline-start:1.2em;margin:6px 0">
+    <li>افتح developers.facebook.com/apps ← Create App ← نوع Business.</li>
+    <li>من App settings ← Basic انسخ App ID وApp Secret.</li>
+    <li>افتح developers.facebook.com/tools/explorer، اختر تطبيقك، ثم Get User Access Token مع الصلاحيات: pages_show_list, pages_read_engagement, pages_manage_posts, pages_manage_engagement, pages_read_user_content, instagram_basic, instagram_content_publish, business_management. اختر كل صفحاتك وانسخ الرمز.</li>
+   </ol>
+   ${field('cmApp', 'App ID')}${field('cmSecret', 'App Secret', '', 'password')}${field('cmTok', 'Access Token', 'EAA...', 'password')}
+   <div class="rowb" style="margin-top:8px"><button class="primary" style="width:auto;padding:0 20px" data-csave="meta">ربط</button>${c.meta && c.meta.connected ? del('meta') : ''}</div>
+  </details>
+
+  <details class="card"><summary style="cursor:pointer">${head('Stripe (للقراءة فقط)', c.stripe && c.stripe.connected)}</summary>
+   ${c.stripe && c.stripe.connected ? `<p class="hint">الحسابات: ${esc((c.stripe.accounts || []).join('، '))}</p>` : ''}
+   <p class="hint">dashboard.stripe.com/apikeys ← Create restricted key ← Read لـ Balance وCharges فقط ← انسخ المفتاح (rk_live_...). كرّر لكل حساب (Sonne Market، Sonne Travel).</p>
+   ${field('csName', 'اسم الحساب', 'Sonne Market')}${field('csKey', 'Restricted key', 'rk_live_...', 'password')}
+   <div class="rowb" style="margin-top:8px"><button class="primary" style="width:auto;padding:0 20px" data-csave="stripe">ربط</button>${c.stripe && c.stripe.connected ? del('stripe') : ''}</div>
+  </details>
+
+  <details class="card"><summary style="cursor:pointer">${head('Polar (مبيعات التطبيقات)', c.polar && c.polar.connected)}</summary>
+   <p class="hint">polar.sh ← Settings ← Developers ← New token بصلاحيات orders:read وsubscriptions:read.</p>
+   ${field('cpTok', 'Token', 'polar_oat_...', 'password')}${field('cpOrg', 'Organization ID', POLAR_ORG)}
+   <div class="rowb" style="margin-top:8px"><button class="primary" style="width:auto;padding:0 20px" data-csave="polar">ربط</button>${c.polar && c.polar.connected ? del('polar') : ''}</div>
+  </details>
+
+  <details class="card"><summary style="cursor:pointer">${head('Gmail والتقويم', c.gmail && c.gmail.connected)}</summary>
+   <ol class="hint" style="padding-inline-start:1.2em;margin:6px 0">
+    <li>افتح script.google.com ← New project.</li>
+    <li>امسح كل شيء والصق الكود (زر النسخ تحته)، ثم احفظ.</li>
+    <li>Deploy ← New deployment ← Web app. Execute as: Me. Who has access: Anyone ← Deploy، ووافق على الصلاحيات.</li>
+    <li>انسخ رابط Web app والصقه هنا.</li>
+   </ol>
+   <div class="two"><button class="sec2" id="cgCopy">نسخ الكود</button><button class="sec2" id="cgNew">كلمة سرية جديدة</button></div>
+   ${field('cgUrl', 'رابط Web app', 'https://script.google.com/macros/s/.../exec')}
+   <div class="rowb" style="margin-top:8px"><button class="primary" style="width:auto;padding:0 20px" data-csave="gmail">ربط</button>${c.gmail && c.gmail.connected ? del('gmail') : ''}</div>
+   <p class="hint">السكربت يقرأ فقط ولا يرسل ولا يحذف شيئاً، ويعمل من حسابك على Google.</p>
+  </details>
+
+  <details class="card"><summary style="cursor:pointer">${head('تطبيقاتي (تقارير)', c.apps && c.apps.connected)}</summary>
+   ${c.apps && c.apps.connected ? `<p class="hint">المربوطة: ${esc((c.apps.apps || []).join('، '))}</p>` : ''}
+   <p class="hint">لكل تطبيق رابط تقرير (مثلاً https://sonnetravel.de/api/ops/summary) ورمز سري. أضيف هذا الرابط داخل كل تطبيق في المرحلة الثانية.</p>
+   ${field('caName', 'اسم التطبيق', 'Sonne Travel')}${field('caUrl', 'رابط التقرير', 'https://...')}${field('caTok', 'الرمز السري', '', 'password')}
+   <div class="rowb" style="margin-top:8px"><button class="primary" style="width:auto;padding:0 20px" data-csave="apps">إضافة</button>${c.apps && c.apps.connected ? del('apps') : ''}</div>
+  </details>`;
+  $('#cpOrg').value = POLAR_ORG;
+  $('#cgCopy').addEventListener('click', () => S.copy(gmailScript(st.gmailSecret)));
+  $('#cgNew').addEventListener('click', () => { st.gmailSecret = randSecret(); S.save(); toast('كلمة سرية جديدة — انسخ الكود من جديد'); });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-csave],[data-cdel]'); if (!b) return;
+    const v = id => (document.getElementById(id) || {}).value || '';
+    b.disabled = true; const old = b.textContent; b.textContent = 'لحظة…';
+    try {
+      if (b.dataset.cdel) { st.conn = await S.connAPI('DELETE', 'connect?service=' + b.dataset.cdel); toast('تم الفصل'); }
+      else {
+        const svc = b.dataset.csave;
+        const data = svc === 'meta' ? { app_id: v('cmApp'), app_secret: v('cmSecret'), token: v('cmTok') }
+          : svc === 'stripe' ? { name: v('csName'), key: v('csKey') }
+          : svc === 'polar' ? { token: v('cpTok'), org_id: v('cpOrg') }
+          : svc === 'gmail' ? { url: v('cgUrl'), secret: st.gmailSecret }
+          : { name: v('caName'), url: v('caUrl'), token: v('caTok') };
+        st.conn = await S.connAPI('POST', 'connect', { service: svc, data });
+        toast('تم الربط ✓');
+      }
+      S.save(true); openTool('connect');
+    } catch (err) { toast(err.message || 'تعذّر الربط'); b.disabled = false; b.textContent = old; }
+  });
 }
 
 /* تنبيه بالمواعيد القريبة عند فتح التطبيق */

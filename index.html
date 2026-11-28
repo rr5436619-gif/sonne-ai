@@ -359,7 +359,36 @@ function sys(){
  const custom=$('#custom').value.trim();
  const facts=store.learn?store.mem.filter(m=>m.k==='f').map(m=>'- '+m.t).join('\n'):'';
  const lessons=store.learn?store.mem.filter(m=>m.k==='l').map(m=>'- '+m.t).join('\n'):'';
- return `${BASE}\n${mode.p}${custom?'\nتعليمات المستخدم الشخصية: '+custom:''}${facts?'\nما تعلّمته سابقاً عن المستخدم (استعمله فقط عندما يفيد الجواب):\n'+facts:''}${lessons?'\nدروس من تقييمات المستخدم لردودك السابقة (التزم بها):\n'+lessons:''}\nتاريخ اليوم: ${new Date().toLocaleDateString('ar')}`;
+ return `${BASE}\n${mode.p}${custom?'\nتعليمات المستخدم الشخصية: '+custom:''}${facts?'\nما تعلّمته سابقاً عن المستخدم (استعمله فقط عندما يفيد الجواب):\n'+facts:''}${lessons?'\nدروس من تقييمات المستخدم لردودك السابقة (التزم بها):\n'+lessons:''}${toolsOn()?'\n'+TOOLS_NOTE:''}\nتاريخ اليوم: ${new Date().toLocaleDateString('ar')}`;
+}
+
+/* ===== ربط الحسابات (لصاحب التطبيق) ===== */
+const TOOLS_NOTE='لديك أدوات تصل إلى حسابات المستخدم المربوطة (صفحات فيسبوك وإنستغرام، Stripe، Polar، Gmail والتقويم، وتقارير تطبيقاته). استعملها عندما يسأل عن صفحاته أو تعليقاته أو مبيعاته أو بريده أو تطبيقاته، ولا تخمّن أرقاماً. الأدوات التي يبدأ اسمها بـ do_ تنشر أو ترد باسمه: اكتب النص النهائي الكامل داخلها، والتطبيق يعرضه عليه ليوافق قبل التنفيذ. لخّص النتائج بالعربية باختصار.';
+const toolsOn=()=>SOLD&&store.owner&&store.conn&&Object.values(store.conn).some(x=>x&&x.connected);
+async function connAPI(method,path,data){
+ const r=await fetch(CONFIG.SERVER.replace(/\/?$/,'/')+path,{method,headers:{'content-type':'application/json','x-access-code':store.code},body:data?JSON.stringify(data):undefined});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error((j.error&&j.error.message)||('خطأ '+r.status));
+ return j;
+}
+async function loadConn(){
+ if(!SOLD||!store.code)return;
+ try{store.conn=await connAPI('GET','connect');store.owner=true}catch(e){if(/صاحب/.test(e.message)){store.owner=false;store.conn=null}}
+ save(true);
+}
+const TOOL_LABEL={fb_pages:'أقرأ صفحاتك',fb_posts:'أقرأ منشورات الصفحة',fb_comments:'أقرأ التعليقات',ig_posts:'أقرأ إنستغرام',do_fb_post:'النشر على فيسبوك',do_fb_reply:'الرد على التعليق',do_ig_post:'النشر على إنستغرام',stripe_summary:'أقرأ Stripe',polar_sales:'أقرأ مبيعات Polar',gmail_search:'أبحث في بريدك',calendar_events:'أقرأ التقويم',app_report:'أقرأ تقرير التطبيق'};
+function confirmTool(b){
+ return new Promise(ok=>{
+  const i=b.input||{};
+  const what={do_fb_post:`نشر على صفحة «${i.page||''}» في فيسبوك`,do_fb_reply:`رد باسم صفحة «${i.page||''}» على تعليق`,do_ig_post:`نشر على إنستغرام صفحة «${i.page||''}»`}[b.name]||b.name;
+  const txt=i.message||i.caption||'';
+  const d=document.createElement('dialog');
+  d.innerHTML=`<div class="dlg"><h3>موافقة مطلوبة</h3><p style="margin:0">${esc(what)}</p>${i.image_url&&/^https:\/\//.test(i.image_url)?`<p class="small" style="word-break:break-all">الصورة: ${esc(i.image_url)}</p>`:''}<textarea style="width:100%;min-height:140px;border:1.5px solid var(--line);border-radius:12px;padding:10px;background:var(--card);font-size:16px">${esc(txt)}</textarea><p class="small" style="margin:0">يمكنك تعديل النص قبل الموافقة.</p><div class="btns"><button class="prim" data-v="1">موافق، نفّذ</button><button class="sec" data-v="0">إلغاء</button></div></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click',e=>{const v=e.target.closest('[data-v]');if(!v)return;const t=d.querySelector('textarea').value.trim();if(v.dataset.v==='1'&&t){if(i.message!==undefined)i.message=t;else if(i.caption!==undefined)i.caption=t}d.close();d.remove();ok(v.dataset.v==='1')});
+  d.addEventListener('cancel',()=>{d.remove();ok(false)});
+  d.showModal();
+ });
 }
 
 /* ===== التطوّر التلقائي ١: التعلّم من المحادثات ===== */
@@ -408,7 +437,7 @@ function pickTier(messages){
 /* ===== الاتصال بالذكاء الاصطناعي (بث مباشر) ===== */
 async function callAI(messages,onText,signal,o={}){
  const model=o.model||CONFIG.MODELS[pickTier(messages)]||CONFIG.MODELS.default;
- const body=JSON.stringify({model,max_tokens:o.max||CONFIG.MAX_TOKENS,system:o.system||sys(),messages,stream:true});
+ const body=JSON.stringify({model,max_tokens:o.max||CONFIG.MAX_TOKENS,system:o.system||sys(),messages,stream:true,...(o.useTools?{use_tools:true}:{})});
  const res=SOLD
   ?await fetch(CONFIG.SERVER,{method:'POST',signal,headers:{'content-type':'application/json','x-access-code':store.code},body})
   :await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal,headers:{'content-type':'application/json','x-api-key':store.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body});
@@ -419,7 +448,7 @@ async function callAI(messages,onText,signal,o={}){
  const left=res.headers.get('x-remaining-today');
  if(left!==null&&+left<=5&&!o.model)toast(+left===0?'هذه آخر رسالة لك اليوم':'بقي لك '+left+' رسائل اليوم');
  const reader=res.body.getReader();const dec=new TextDecoder();
- let buf='',text='',stop='';
+ let buf='',text='',stop='';const blocks=[];
  for(;;){
   const {done,value}=await reader.read();if(done)break;
   buf+=dec.decode(value,{stream:true});
@@ -429,13 +458,16 @@ async function callAI(messages,onText,signal,o={}){
    for(const line of evt.split('\n')){
     if(!line.startsWith('data:'))continue;
     let d;try{d=JSON.parse(line.slice(5))}catch(e){continue}
-    if(d.type==='content_block_delta'&&d.delta&&d.delta.type==='text_delta'){text+=d.delta.text;onText(text)}
+    if(d.type==='content_block_start'&&d.content_block){const cb=d.content_block;blocks[d.index]=cb.type==='tool_use'?{type:'tool_use',id:cb.id,name:cb.name,input:{},_j:''}:{type:'text',text:''}}
+    else if(d.type==='content_block_delta'&&d.delta&&d.delta.type==='input_json_delta'){const b=blocks[d.index];if(b)b._j+=d.delta.partial_json||''}
+    else if(d.type==='content_block_stop'){const b=blocks[d.index];if(b&&b.type==='tool_use'){try{b.input=b._j?JSON.parse(b._j):{}}catch(e){b.input={}}delete b._j}}
+    else if(d.type==='content_block_delta'&&d.delta&&d.delta.type==='text_delta'){text+=d.delta.text;const b=blocks[d.index];if(b&&b.type==='text')b.text+=d.delta.text;onText(text)}
     else if(d.type==='message_delta'&&d.delta)stop=d.delta.stop_reason||stop;
     else if(d.type==='error'){const err=new Error(d.error&&d.error.message||'');err.status=d.error&&d.error.type==='overloaded_error'?529:500;err.text=text;throw err}
    }
   }
  }
- return {text,truncated:stop==='max_tokens'};
+ return {text,truncated:stop==='max_tokens',stop,content:blocks.filter(b=>b&&(b.type!=='text'||b.text.trim()))};
 }
 function errMsg(e){
  const s=e&&e.status;
@@ -465,9 +497,24 @@ async function ask(c){
  if(hist.length){const L=hist[hist.length-1];L.content=typeof L.content==='string'?[{type:'text',text:L.content,cache_control:{type:'ephemeral'}}]:L.content.map((b,k,arr)=>k===arr.length-1?{...b,cache_control:{type:'ephemeral'}}:b)}
  while(hist.length&&hist[0].role!=='user')hist.shift();
  try{
-  const r=await callAI(hist,t=>{a.t=t;updLast()},ctrl.signal);
-  a.t=r.text||a.t;
-  if(r.truncated)a.t+='\n\n(الرد طويل فتم اختصاره — اكتب «أكمل» للمتابعة)';
+  const useTools=toolsOn();let shown='',msgs=hist,r;
+  for(let step=0;step<6;step++){
+   r=await callAI(msgs,t=>{a.t=shown+t;updLast()},ctrl.signal,{useTools});
+   shown+=r.text;
+   if(r.stop!=='tool_use'||!useTools)break;
+   msgs=msgs.concat([{role:'assistant',content:r.content}]);
+   const results=[];
+   for(const b of r.content.filter(x=>x.type==='tool_use')){
+    a.t=shown+(shown?'\n\n':'')+'⏳ '+(TOOL_LABEL[b.name]||b.name)+'…';updLast();
+    if(b.name.startsWith('do_')&&!(await confirmTool(b))){results.push({type:'tool_result',tool_use_id:b.id,content:'رفض المستخدم تنفيذ هذا الإجراء. لا تكرر المحاولة إلا إذا طلب.'});continue}
+    try{const j=await connAPI('POST','tool',{name:b.name,input:b.input});results.push({type:'tool_result',tool_use_id:b.id,content:JSON.stringify(j.result).slice(0,12000)})}
+    catch(e){results.push({type:'tool_result',tool_use_id:b.id,content:'خطأ: '+e.message,is_error:true})}
+   }
+   msgs=msgs.concat([{role:'user',content:results}]);
+   if(shown&&!/\n$/.test(shown))shown+='\n\n';
+  }
+  a.t=shown.trim()||a.t;
+  if(r&&r.truncated)a.t+='\n\n(الرد طويل فتم اختصاره — اكتب «أكمل» للمتابعة)';
  }catch(e){
   if(e&&e.text)a.t=e.text;
   const stopped=ctrl.signal.aborted;
@@ -731,9 +778,9 @@ if('serviceWorker' in navigator){
  });
 }
 
-window.Sonne={callAI,toast,esc,md,save,store,CONFIG,hasAuth,showWelcome,shrink,copy,newChat,render,sys};
+window.Sonne={connAPI,loadConn,callAI,toast,esc,md,save,store,CONFIG,hasAuth,showWelcome,shrink,copy,newChat,render,sys};
 render();setBusy();renderMem();showVer();
-if(!hasAuth())showWelcome();else{autoModels();pullSync();}
+if(!hasAuth())showWelcome();else{autoModels();pullSync();loadConn();}
 }
 </script>
 <script src="tools.js"></script>
